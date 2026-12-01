@@ -6,6 +6,19 @@ def normalizar_sku(valor):
     texto = str(valor).strip()
     return texto.lstrip("0") or ("0" if texto else "")
 
+def normalizar_estoque(valor):
+    """Padroniza o valor do estoque para comparação (ex: '3.0' e '3' viram '3')."""
+    texto = str(valor).strip()
+    if texto == "" or texto.lower() == "nan":
+        return ""
+    try:
+        num = float(texto.replace(",", "."))
+        if num.is_integer():
+            return str(int(num))
+        return str(num)
+    except ValueError:
+        return texto
+
 st.set_page_config(
     page_title="Atualizador de Estoque | NetVarejo ➔ Nuvemshop",
     page_icon="👟",
@@ -88,16 +101,12 @@ if arquivo_erp and arquivo_nuvem:
             # 2. Validação de Duplicados na Nuvemshop (com mapeamento exato de linhas)
             df_nuvem_validacao = df_nuvem.copy()
             df_nuvem_validacao[col_sku_nuvem] = df_nuvem_validacao[col_sku_nuvem].fillna("").astype(str).str.strip()
-            
-            # Adiciona o número real da linha do Excel (linha 1 = cabeçalho, logo índice 0 = linha 2)
             df_nuvem_validacao["_num_linha_excel"] = df_nuvem_validacao.index + 2
 
-            # Considera apenas SKUs preenchidos para verificação de duplicados
             skus_preenchidos = df_nuvem_validacao[df_nuvem_validacao[col_sku_nuvem] != ""]
             duplicados_nuvem = skus_preenchidos[skus_preenchidos.duplicated(subset=[col_sku_nuvem], keep=False)]
 
             if not duplicados_nuvem.empty:
-                # Agrupa os SKUs duplicados e cria lista de linhas
                 relatorio_dup = duplicados_nuvem.groupby(col_sku_nuvem)["_num_linha_excel"].agg(
                     Ocorrencias="count",
                     Linhas=lambda x: ", ".join(map(str, x))
@@ -105,8 +114,6 @@ if arquivo_erp and arquivo_nuvem:
 
                 st.error(f"⛔ **Atenção:** Foram detetados {len(relatorio_dup)} SKUs repetidos na folha de cálculo da Nuvemshop!")
                 st.warning("SKUs repetidos na Nuvemshop podem originar sobreposição indevida de dados. Corrija as linhas indicadas abaixo:")
-                
-                # Exibe a tabela detalhada
                 st.dataframe(
                     relatorio_dup.rename(columns={col_sku_nuvem: "SKU Repetido"}),
                     use_container_width=True
@@ -121,6 +128,8 @@ if arquivo_erp and arquivo_nuvem:
 
             df_resultado = df_nuvem.copy()
             df_resultado[col_sku_nuvem] = df_resultado[col_sku_nuvem].fillna("").astype(str).str.strip()
+
+            estoque_original_serie = df_resultado[col_estoque_nuvem].fillna("").astype(str)
 
             def calcular_novo_estoque(row):
                 sku = str(row[col_sku_nuvem]).strip()
@@ -139,17 +148,26 @@ if arquivo_erp and arquivo_nuvem:
             skus_nao_numericos = (~df_resultado[col_sku_nuvem].str.isdigit()).sum()
             
             df_resultado[col_estoque_nuvem] = df_resultado.apply(calcular_novo_estoque, axis=1)
-            skus_numericos_encontrados = df_resultado[col_sku_nuvem].apply(
-                lambda s: s.isdigit() and normalizar_sku(s) in mapa_estoque
-            ).sum()
+
+            # Conta apenas as linhas numéricas onde o estoque realmente mudou
+            estoques_alterados = 0
+            for idx in range(total_linhas):
+                sku = df_resultado[col_sku_nuvem].iloc[idx]
+                if sku.isdigit():
+                    antigo = normalizar_estoque(estoque_original_serie.iloc[idx])
+                    novo = normalizar_estoque(df_resultado[col_estoque_nuvem].iloc[idx])
+                    if antigo != novo:
+                        estoques_alterados += 1
+
+            sem_alteracao = total_linhas - estoques_alterados - skus_nao_numericos
 
             st.success("✅ Validação e processamento concluídos sem qualquer duplicação!")
             
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Linhas totais", int(total_linhas))
-            m2.metric("SKUs atualizados pelo ERP", int(skus_numericos_encontrados))
+            m2.metric("Estoques alterados", int(estoques_alterados))
             m3.metric("SKUs não numéricos (vazios)", int(skus_nao_numericos))
-            m4.metric("SKUs mantidos", int(total_linhas - skus_numericos_encontrados - skus_nao_numericos))
+            m4.metric("Sem alteração (mantidos)", int(sem_alteracao))
 
             # Exportação
             buffer = io.BytesIO()
