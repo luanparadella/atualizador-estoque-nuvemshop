@@ -2,6 +2,10 @@ import io
 import streamlit as st
 import pandas as pd
 
+def normalizar_sku(valor):
+    texto = str(valor).strip()
+    return texto.lstrip("0") or ("0" if texto else "")
+
 st.set_page_config(
     page_title="Atualizador de Estoque | NetVarejo ➔ Nuvemshop",
     page_icon="👟",
@@ -111,8 +115,9 @@ if arquivo_erp and arquivo_nuvem:
 
             # 3. Processamento e Cruzamento de Dados
             mascara_numerica_erp = df_erp_validos[col_sku_erp].str.isdigit()
-            df_erp_numerico = df_erp_validos[mascara_numerica_erp]
-            mapa_estoque = df_erp_numerico.set_index(col_sku_erp)[col_estoque_erp].to_dict()
+            df_erp_numerico = df_erp_validos[mascara_numerica_erp].copy()
+            df_erp_numerico["_sku_norm"] = df_erp_numerico[col_sku_erp].apply(normalizar_sku)
+            mapa_estoque = df_erp_numerico.set_index("_sku_norm")[col_estoque_erp].to_dict()
 
             df_resultado = df_nuvem.copy()
             df_resultado[col_sku_nuvem] = df_resultado[col_sku_nuvem].fillna("").astype(str).str.strip()
@@ -124,8 +129,9 @@ if arquivo_erp and arquivo_nuvem:
                 if not sku.isdigit():
                     return ""
                 
-                if sku in mapa_estoque:
-                    return mapa_estoque[sku]
+                sku_norm = normalizar_sku(sku)
+                if sku_norm in mapa_estoque:
+                    return mapa_estoque[sku_norm]
                 
                 return estoque_antigo
 
@@ -133,7 +139,9 @@ if arquivo_erp and arquivo_nuvem:
             skus_nao_numericos = (~df_resultado[col_sku_nuvem].str.isdigit()).sum()
             
             df_resultado[col_estoque_nuvem] = df_resultado.apply(calcular_novo_estoque, axis=1)
-            skus_numericos_encontrados = df_resultado[col_sku_nuvem].apply(lambda s: s.isdigit() and s in mapa_estoque).sum()
+            skus_numericos_encontrados = df_resultado[col_sku_nuvem].apply(
+                lambda s: s.isdigit() and normalizar_sku(s) in mapa_estoque
+            ).sum()
 
             st.success("✅ Validação e processamento concluídos sem qualquer duplicação!")
             
